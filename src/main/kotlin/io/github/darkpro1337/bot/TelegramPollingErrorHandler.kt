@@ -20,6 +20,7 @@ class TelegramPollingErrorHandler(
     private val sleep: (Duration) -> Unit,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val idleReset: Duration = 2.minutes,
+    private val recordFailure: () -> Unit = {},
 ) {
     private val lock = Any()
     private var consecutive = 0
@@ -48,6 +49,8 @@ class TelegramPollingErrorHandler(
             }
             warn(error.getErrorMessage() + suffix)
         }
+
+        recordFailure()
         sleep(backoff.delay(attempt))
     }
 

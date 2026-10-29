@@ -40,3 +40,10 @@ object SeenJobsTable : Table("seen_jobs") {
     val seenAt = long("seen_at")
     override val primaryKey = PrimaryKey(watchId, jobId)
 }
+
+object DailyMetricsTable : Table("daily_metrics") {
+    val day = varchar("day", 10)
+    val metric = varchar("metric", 64)
+    val count = long("value")
+    override val primaryKey = PrimaryKey(day, metric)
+}

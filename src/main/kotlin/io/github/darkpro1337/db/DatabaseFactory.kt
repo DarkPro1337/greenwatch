@@ -1,5 +1,6 @@
 package io.github.darkpro1337.db
 
+import io.github.darkpro1337.db.tables.DailyMetricsTable
 import io.github.darkpro1337.db.tables.SeenJobsTable
 import io.github.darkpro1337.db.tables.UsersTable
 import io.github.darkpro1337.db.tables.WatchMetadataFiltersTable
@@ -31,6 +32,7 @@ object DatabaseFactory {
                 WatchOfficeFiltersTable,
                 WatchMetadataFiltersTable,
                 SeenJobsTable,
+                DailyMetricsTable,
             )
         }
     }

@@ -19,6 +19,9 @@ import io.github.darkpro1337.logger
 import io.github.darkpro1337.log.LogThrottle
 import io.github.darkpro1337.poller.JobPoller
 import io.github.darkpro1337.retry.ExponentialBackoff
+import io.github.darkpro1337.stats.Metrics
+import io.github.darkpro1337.stats.StatsRegistry
+import io.github.darkpro1337.stats.toAdminMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.time.Duration
@@ -31,16 +34,34 @@ class BotFactory(
     private val watchRepository: WatchRepository,
     private val scope: CoroutineScope,
     private val pollInterval: Duration,
+    private val stats: StatsRegistry,
+    private val adminIds: Set<Long>,
 ) {
     private val log = logger()
     private val sessions = WizardSessionStore()
-    private val wizard = AddWatchWizard(greenhouseClient, watchRepository, sessions, scope)
+    private val wizard = AddWatchWizard(
+        greenhouseClient,
+        watchRepository,
+        sessions,
+        scope,
+        record = { record(it) },
+    )
     private val pollingErrors = TelegramPollingErrorHandler(
         logThrottle = LogThrottle(5.minutes),
         backoff = ExponentialBackoff(initial = 1.seconds, max = 30.seconds),
         warn = { log.warn("Telegram polling error: {}", it) },
         sleep = { Thread.sleep(it.inWholeMilliseconds) },
+        recordFailure = { stats.recordPollingError() },
     )
+
+    private fun recordCommand(name: String) {
+        record(Metrics.command(name))
+    }
+
+    private fun record(metric: String) {
+        runCatching { stats.increment(metric) }
+            .onFailure { log.warn("Failed to record {}: {}", metric, it.message) }
+    }
 
     fun create(): Pair<com.github.kotlintelegrambot.Bot, JobPoller> {
         lateinit var poller: JobPoller
@@ -51,6 +72,7 @@ class BotFactory(
 
             dispatch {
                 command("start") {
+                    recordCommand("start")
                     watchRepository.ensureUser(message.from?.id ?: message.chat.id)
                     bot.sendMessage(
                         chatId = ChatId.fromId(message.chat.id),
@@ -69,18 +91,25 @@ class BotFactory(
                 }
 
                 command("add") {
+                    recordCommand("add")
                     val userId = message.from?.id ?: message.chat.id
                     watchRepository.ensureUser(userId)
                     wizard.begin(bot, message.chat.id, userId)
                 }
 
                 command("cancel") {
+                    recordCommand("cancel")
                     val userId = message.from?.id ?: message.chat.id
+                    if (sessions.get(userId) != null) {
+                        record(Metrics.WIZARD_CANCELLED)
+                    }
+
                     sessions.clear(userId)
                     bot.sendMessage(ChatId.fromId(message.chat.id), "Cancelled.")
                 }
 
                 command("list") {
+                    recordCommand("list")
                     val userId = message.from?.id ?: message.chat.id
                     val watches = watchRepository.listWatches(userId)
                     if (watches.isEmpty()) {
@@ -95,6 +124,7 @@ class BotFactory(
                 }
 
                 command("remove") {
+                    recordCommand("remove")
                     val userId = message.from?.id ?: message.chat.id
                     val watches = watchRepository.listWatches(userId)
                     if (watches.isEmpty()) {
@@ -109,6 +139,7 @@ class BotFactory(
                 }
 
                 command("check") {
+                    recordCommand("check")
                     val userId = message.from?.id ?: message.chat.id
                     val watches = watchRepository.listWatches(userId)
                     if (watches.isEmpty()) {
@@ -137,6 +168,23 @@ class BotFactory(
                     }
                 }
 
+                command("stats") {
+                    recordCommand("stats")
+                    val userId = message.from?.id ?: message.chat.id
+                    if (userId !in adminIds) {
+                        bot.sendMessage(ChatId.fromId(message.chat.id), "Not available.")
+                        return@command
+                    }
+
+                    val text = try {
+                        stats.snapshot().toAdminMessage()
+                    } catch (e: Exception) {
+                        log.warn("Failed to render stats: {}", e.message)
+                        "Stats unavailable."
+                    }
+                    bot.sendMessage(ChatId.fromId(message.chat.id), text)
+                }
+
                 callbackQuery {
                     val data = callbackQuery.data
                     val chatId = callbackQuery.message?.chat?.id ?: return@callbackQuery
@@ -148,6 +196,7 @@ class BotFactory(
                     if (data.startsWith(Callbacks.PREFIX_REMOVE)) {
                         val watchId = data.removePrefix(Callbacks.PREFIX_REMOVE).toLongOrNull()
                         if (watchId != null && watchRepository.deactivateWatch(userId, watchId)) {
+                            record(Metrics.WATCH_REMOVED)
                             bot.editMessageText(
                                 chatId = ChatId.fromId(chatId),
                                 messageId = messageId,
@@ -180,6 +229,7 @@ class BotFactory(
             bot = telegramBot,
             scope = scope,
             interval = pollInterval,
+            stats = stats,
         )
 
         return telegramBot to poller

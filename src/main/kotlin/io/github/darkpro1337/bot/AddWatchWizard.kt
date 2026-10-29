@@ -15,6 +15,7 @@ import io.github.darkpro1337.greenhouse.FilterCatalog
 import io.github.darkpro1337.greenhouse.GreenhouseClient
 import io.github.darkpro1337.greenhouse.JobMatcher
 import io.github.darkpro1337.greenhouse.dto.GreenhouseJob
+import io.github.darkpro1337.stats.Metrics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -23,9 +24,11 @@ class AddWatchWizard(
     private val watchRepository: WatchRepository,
     private val sessions: WizardSessionStore,
     private val scope: CoroutineScope,
+    private val record: (String) -> Unit = {},
 ) {
     fun begin(bot: Bot, chatId: Long, userId: Long) {
         sessions.start(userId)
+        record(Metrics.WIZARD_STARTED)
         bot.sendMessage(
             chatId = ChatId.fromId(chatId),
             text = """
@@ -62,6 +65,9 @@ class AddWatchWizard(
 
     fun handleCallback(bot: Bot, chatId: Long, userId: Long, messageId: Long, data: String): Boolean {
         if (data == Callbacks.CANCEL) {
+            if (sessions.get(userId) != null) {
+                record(Metrics.WIZARD_CANCELLED)
+            }
             sessions.clear(userId)
             bot.editMessageText(ChatId.fromId(chatId), messageId, text = "Cancelled.")
             return true
@@ -245,6 +251,8 @@ class AddWatchWizard(
                     offices = draft.officeFilters(),
                     metadata = draft.metadataFilters(),
                 )
+                record(Metrics.WATCH_CREATED)
+                record(Metrics.WIZARD_SAVED)
 
                 val matching = JobMatcher.filter(draft.jobs, watch.toFilters())
                 watchRepository.markSeen(watch.id, matching.map { it.id })

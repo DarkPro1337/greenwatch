@@ -29,11 +29,16 @@ If you run `MainKt` from IntelliJ, add these **VM options** (JDK 26 otherwise pr
 
 Optional env vars:
 
-| Variable                | Default         | Description                  |
-|-------------------------|-----------------|------------------------------|
-| `BOT_TOKEN`             | required        | Telegram bot token           |
-| `DATABASE_PATH`         | `greenwatch.db` | SQLite file path             |
-| `POLL_INTERVAL_MINUTES` | `10`            | How often to poll Greenhouse |
+| Variable                | Default         | Description                                               |
+|-------------------------|-----------------|-----------------------------------------------------------|
+| `BOT_TOKEN`             | required        | Telegram bot token                                        |
+| `DATABASE_PATH`         | `greenwatch.db` | SQLite file path                                          |
+| `POLL_INTERVAL_MINUTES` | `10`            | How often to poll Greenhouse                              |
+| `STATS_ENABLED`         | `true`          | `false` turns the HTTP stats endpoint off                 |
+| `STATS_BIND`            | `127.0.0.1`     | Stats listen address                                      |
+| `STATS_PORT`            | `8765`          | Stats listen port                                         |
+| `STATS_TOKEN`           | empty           | Bearer token. The endpoint does not start without it      |
+| `ADMIN_TELEGRAM_IDS`    | empty           | Comma-separated Telegram user ids allowed to use `/stats` |
 
 ## Bot commands
 
@@ -45,6 +50,17 @@ Optional env vars:
 | `/remove` | Remove a watch                                                                |
 | `/check`  | Fetch matching jobs now and notify about unseen ones                          |
 | `/cancel` | Abort the add wizard                                                          |
+| `/stats`  | Usage and process snapshot. Only ids listed in `ADMIN_TELEGRAM_IDS`           |
+
+## Stats
+
+`GET /status` returns an anonymized JSON snapshot (`version`, uptime, heap, database size, inventory counts, last poll, command totals for today and since process start, Telegram polling errors). It does not include Telegram ids, chat ids, message text, board tokens, or selected offices.
+
+The process listens on `127.0.0.1:8765` unless `STATS_BIND` / `STATS_PORT` say otherwise. With `network_mode: host` that is reachable on the VPS loopback and is not published to the internet. Send `Authorization: Bearer $STATS_TOKEN`. Daily counters live in SQLite for 30 days; the in-memory "since start" window resets on restart.
+
+```bash
+curl -s -H "Authorization: Bearer $STATS_TOKEN" http://127.0.0.1:8765/status
+```
 
 ## How filters work
 
