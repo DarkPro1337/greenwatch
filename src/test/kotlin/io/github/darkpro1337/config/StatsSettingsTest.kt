@@ -1,5 +1,6 @@
 package io.github.darkpro1337.config
 
+import java.time.ZoneId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -15,6 +16,7 @@ class StatsSettingsTest {
         assertEquals(8765, settings.port)
         assertFalse(settings.httpConfigured)
         assertTrue(settings.adminIds.isEmpty())
+        assertEquals(ZoneId.of("GMT+4"), settings.zone)
     }
 
     @Test
@@ -39,6 +41,9 @@ class StatsSettingsTest {
         }
         assertFailsWith<IllegalStateException> {
             StatsSettings.parse(null, null, null, "t", "nope")
+        }
+        assertFailsWith<IllegalStateException> {
+            StatsSettings.parse(null, null, null, null, null, "Not/AZone")
         }
         val disabled = StatsSettings.parse("false", null, null, "t", null)
         assertFalse(disabled.enabled)

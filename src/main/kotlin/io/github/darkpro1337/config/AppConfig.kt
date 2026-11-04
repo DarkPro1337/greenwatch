@@ -1,5 +1,7 @@
 package io.github.darkpro1337.config
 
+import java.time.DateTimeException
+import java.time.ZoneId
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
@@ -9,12 +11,14 @@ data class StatsSettings(
     val port: Int = DEFAULT_PORT,
     val token: String = "",
     val adminIds: Set<Long> = emptySet(),
+    val zone: ZoneId = ZoneId.of(DEFAULT_TIME_ZONE),
 ) {
     val httpConfigured: Boolean get() = enabled && token.isNotEmpty()
 
     companion object {
         const val DEFAULT_HOST: String = "127.0.0.1"
         const val DEFAULT_PORT: Int = 8765
+        const val DEFAULT_TIME_ZONE: String = "GMT+4"
 
         fun parse(
             enabledRaw: String?,
@@ -22,6 +26,7 @@ data class StatsSettings(
             portRaw: String?,
             tokenRaw: String?,
             adminIdsRaw: String?,
+            timezoneRaw: String? = null,
         ): StatsSettings {
             val enabled = when (enabledRaw?.trim()?.lowercase()) {
                 null, "" -> true
@@ -51,12 +56,19 @@ data class StatsSettings(
                     }
                     .toSet()
             }
+            val zoneId = timezoneRaw?.trim().orEmpty().ifEmpty { DEFAULT_TIME_ZONE }
+            val zone = try {
+                ZoneId.of(zoneId)
+            } catch (_: DateTimeException) {
+                error("STATS_TIMEZONE must be a time zone id such as GMT+4")
+            }
             return StatsSettings(
                 enabled = enabled,
                 host = host,
                 port = port,
                 token = tokenRaw?.trim().orEmpty(),
                 adminIds = adminIds,
+                zone = zone,
             )
         }
     }
@@ -87,6 +99,7 @@ data class AppConfig(
                     portRaw = System.getenv("STATS_PORT"),
                     tokenRaw = System.getenv("STATS_TOKEN"),
                     adminIdsRaw = System.getenv("ADMIN_TELEGRAM_IDS"),
+                    timezoneRaw = System.getenv("STATS_TIMEZONE"),
                 ),
             )
         }

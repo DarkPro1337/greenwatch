@@ -39,6 +39,7 @@ Optional env vars:
 | `STATS_PORT`            | `8765`          | Stats listen port                                         |
 | `STATS_TOKEN`           | empty           | Bearer token. The endpoint does not start without it      |
 | `ADMIN_TELEGRAM_IDS`    | empty           | Comma-separated Telegram user ids allowed to use `/stats` |
+| `STATS_TIMEZONE`        | `GMT+4`         | Fallback clock for the `/stats` last-poll time            |
 
 ## Bot commands
 
@@ -57,6 +58,8 @@ Optional env vars:
 `GET /status` returns an anonymized JSON snapshot (`version`, uptime, heap, database size, inventory counts, last poll, command totals for today and since process start, Telegram polling errors). It does not include Telegram ids, chat ids, message text, board tokens, or selected offices.
 
 The process listens on `127.0.0.1:8765` unless `STATS_BIND` / `STATS_PORT` say otherwise. With `network_mode: host` that is reachable on the VPS loopback and is not published to the internet. Send `Authorization: Bearer $STATS_TOKEN`. Daily counters live in SQLite for 30 days; the in-memory "since start" window resets on restart.
+
+`/stats` is an HTML message. The last poll uses a Telegram date-time entity, so the app shows it in the viewer's local time. `STATS_TIMEZONE` is only the fallback text (notifications and clients that do not render the entity).
 
 ```bash
 curl -s -H "Authorization: Bearer $STATS_TOKEN" http://127.0.0.1:8765/status

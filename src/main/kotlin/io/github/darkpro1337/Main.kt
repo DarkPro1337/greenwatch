@@ -29,6 +29,7 @@ fun main() {
         pollInterval = config.pollInterval,
         stats = stats,
         adminIds = config.stats.adminIds,
+        statsZone = config.stats.zone,
     ).create()
 
     when {

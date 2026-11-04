@@ -3,7 +3,7 @@ package io.github.darkpro1337.log
 import kotlin.time.Duration
 
 /**
- * Allows at most one emit per [key] per [interval].
+ * Allows at most one emit per key per [interval].
  * Callers decide what to log; this only answers "should we log now?".
  */
 class LogThrottle(

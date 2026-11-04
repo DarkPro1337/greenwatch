@@ -24,6 +24,7 @@ import io.github.darkpro1337.stats.StatsRegistry
 import io.github.darkpro1337.stats.toAdminMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import java.time.ZoneId
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -36,6 +37,7 @@ class BotFactory(
     private val pollInterval: Duration,
     private val stats: StatsRegistry,
     private val adminIds: Set<Long>,
+    private val statsZone: ZoneId = ZoneId.of("GMT+4"),
 ) {
     private val log = logger()
     private val sessions = WizardSessionStore()
@@ -177,12 +179,16 @@ class BotFactory(
                     }
 
                     val text = try {
-                        stats.snapshot().toAdminMessage()
+                        stats.snapshot().toAdminMessage(statsZone)
                     } catch (e: Exception) {
                         log.warn("Failed to render stats: {}", e.message)
                         "Stats unavailable."
                     }
-                    bot.sendMessage(ChatId.fromId(message.chat.id), text)
+                    bot.sendMessage(
+                        chatId = ChatId.fromId(message.chat.id),
+                        text = text,
+                        parseMode = ParseMode.HTML,
+                    )
                 }
 
                 callbackQuery {

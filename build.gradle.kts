@@ -54,8 +54,9 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     testImplementation("io.ktor:ktor-client-mock:$ktorVersion")
     testImplementation("io.ktor:ktor-server-test-host:$ktorVersion") {
-        // Pulls Apache HttpClient only so tests can select the Apache engine. We use the default test engine.
+        // Test host pulls optional engines and plugins. The suite uses the default test engine.
         exclude(group = "io.ktor", module = "ktor-client-apache5")
+        exclude(group = "io.ktor", module = "ktor-server-call-logging")
     }
 
     constraints {
