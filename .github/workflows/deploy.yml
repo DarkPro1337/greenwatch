@@ -16,8 +16,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: "26"
@@ -26,19 +26,47 @@ jobs:
 
   deploy:
     needs: test
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    # A deploy that is already running is left alone. GitHub keeps one pending
+    # run in the group and cancels an older pending run when a newer one arrives.
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Require SSH host fingerprint
+        env:
+          SSH_HOST_FINGERPRINT: ${{ secrets.SSH_HOST_FINGERPRINT }}
+        run: |
+          if [ -z "${SSH_HOST_FINGERPRINT}" ]; then
+            echo "SSH_HOST_FINGERPRINT is not set. Refusing to deploy without host key verification."
+            exit 1
+          fi
+          case "${SSH_HOST_FINGERPRINT}" in
+            *[[:space:]]*)
+              echo "SSH_HOST_FINGERPRINT must be only the SHA256 token, with no spaces or extra text."
+              exit 1
+              ;;
+            SHA256:*)
+              ;;
+            *)
+              echo "SSH_HOST_FINGERPRINT must start with SHA256:."
+              exit 1
+              ;;
+          esac
 
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           push: true
@@ -52,17 +80,18 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
 
       - name: Copy compose file
-        uses: appleboy/scp-action@v0.1.7
+        uses: appleboy/scp-action@917f8b81dfc1ccd331fef9e2d61bdc6c8be94634 # v0.1.7
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           port: ${{ secrets.SSH_PORT || 22 }}
+          fingerprint: ${{ secrets.SSH_HOST_FINGERPRINT }}
           source: compose.yaml
           target: /opt/greenwatch/
 
       - name: Pull and restart
-        uses: appleboy/ssh-action@v1.2.2
+        uses: appleboy/ssh-action@2ead5e36573f08b82fbfce1504f1a4b05a647c6f # v1.2.2
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USER: ${{ github.actor }}
@@ -72,18 +101,110 @@ jobs:
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           port: ${{ secrets.SSH_PORT || 22 }}
+          fingerprint: ${{ secrets.SSH_HOST_FINGERPRINT }}
+          request_pty: false
           envs: GHCR_TOKEN,GHCR_USER,GREENWATCH_TAG
           script: |
-            set -euo pipefail
+            set -eu
             cd /opt/greenwatch
-            mkdir -p /opt/greenwatch/data
-            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-            export GREENWATCH_TAG
-            if docker compose version >/dev/null 2>&1; then
-              docker compose pull
-              docker compose up -d
-            else
-              docker-compose pull
-              docker-compose up -d
+            if [ ! -d /opt/greenwatch/data ]; then
+              mkdir -p /opt/greenwatch/data
+              chmod 700 /opt/greenwatch/data
             fi
-            docker logout ghcr.io
+            uid=$(id -u)
+            export XDG_RUNTIME_DIR=/run/user/$uid
+            export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock
+            unset DOCKER_CONTEXT || true
+            sock=$XDG_RUNTIME_DIR/docker.sock
+            if [ ! -S "$sock" ]; then
+              echo "Rootless Docker socket is not available at ${sock}." >&2
+              echo "Enable linger for this user and start the user docker service." >&2
+              exit 1
+            fi
+            if [ -z "${GREENWATCH_TAG:-}" ]; then
+              echo "GREENWATCH_TAG is required." >&2
+              exit 1
+            fi
+            export GREENWATCH_TAG
+            docker compose version
+            options=$(docker info --format '{{json .SecurityOptions}}') || {
+              echo "Could not query the Docker daemon." >&2
+              exit 1
+            }
+            case "$options" in
+              *name=rootless*) ;;
+              *)
+                echo "The selected Docker daemon is not rootless." >&2
+                exit 1
+                ;;
+            esac
+            logout() {
+              code=$?
+              docker logout ghcr.io || code=1
+              exit "$code"
+            }
+            trap logout EXIT
+            docker login ghcr.io -u "$GHCR_USER" --password-stdin <<EOF
+            $GHCR_TOKEN
+            EOF
+            docker compose pull
+            docker compose up -d --wait --wait-timeout 90
+            stats=$(docker inspect --format '{{ $en := "" }}{{ $bind := "" }}{{ $port := "" }}{{ $tok := "unset" }}{{ range .Config.Env }}{{ $k := index (split . "=") 0 }}{{ if eq $k "STATS_ENABLED" }}{{ $en = slice . 14 }}{{ end }}{{ if eq $k "STATS_BIND" }}{{ $bind = slice . 11 }}{{ end }}{{ if eq $k "STATS_PORT" }}{{ $port = slice . 11 }}{{ end }}{{ if eq $k "STATS_TOKEN" }}{{ if gt (len (slice . 12)) 0 }}{{ $tok = "set" }}{{ else }}{{ $tok = "unset" }}{{ end }}{{ end }}{{ end }}{{ printf "%s\n%s\n%s\n%s" $en $bind $port $tok }}' greenwatch) || {
+              echo "Could not read stats settings from the container." >&2
+              exit 1
+            }
+            en=$(printf '%s\n' "$stats" | sed -n '1p')
+            bind=$(printf '%s\n' "$stats" | sed -n '2p')
+            port=$(printf '%s\n' "$stats" | sed -n '3p')
+            tok=$(printf '%s\n' "$stats" | sed -n '4p')
+            n=$(printf '%s\n' "$stats" | sed -n '$=')
+            [ "$n" -eq 4 ] || {
+              echo "Could not read stats settings from the container." >&2
+              exit 1
+            }
+            en=$(printf '%s' "$en" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            bind=$(printf '%s' "$bind" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            port=$(printf '%s' "$port" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            case "$en" in
+              false) exit 0 ;;
+              ""|true) ;;
+              *) echo "STATS_ENABLED must be true or false." >&2; exit 1 ;;
+            esac
+            case "$tok" in
+              unset) exit 0 ;;
+              set) ;;
+              *) echo "Could not read stats settings from the container." >&2; exit 1 ;;
+            esac
+            [ -n "$bind" ] || bind=127.0.0.1
+            [ -n "$port" ] || port=8765
+            case "$bind" in
+              *[!A-Za-z0-9.-]*) echo "STATS_BIND or STATS_PORT is not a usable address." >&2; exit 1 ;;
+            esac
+            port=$(awk -v p="$port" 'BEGIN { if (p ~ /^[0-9]+$/ && p+0 >= 1 && p+0 <= 65535) print p+0; else exit 1 }') || {
+              echo "STATS_BIND or STATS_PORT is not a usable address." >&2
+              exit 1
+            }
+            command -v curl >/dev/null 2>&1 || {
+              echo "curl is required on the host to check the stats endpoint." >&2
+              exit 1
+            }
+            deadline=$(( $(date +%s) + ${READY_DEADLINE:-45} ))
+            while :; do
+              remaining=$((deadline - $(date +%s)))
+              [ "$remaining" -gt 0 ] || break
+              req=${READY_MAX_TIME:-3}
+              conn=${READY_CONNECT_TIMEOUT:-2}
+              [ "$remaining" -lt "$req" ] && req=$remaining
+              [ "$remaining" -lt "$conn" ] && conn=$remaining
+              code=$(env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u all_proxy -u ALL_PROXY -u no_proxy -u NO_PROXY \
+                curl --silent --output /dev/null --proxy '' --noproxy '*' \
+                  --connect-timeout "$conn" --max-time "$req" \
+                  --write-out '%{http_code}' \
+                  -- "http://${bind}:${port}/status") || code=000
+              [ "$code" = "401" ] && exit 0
+              remaining=$((deadline - $(date +%s)))
+              [ "$remaining" -gt 1 ] || break
+              sleep 1
+            done
+            echo "Stats API did not become ready." >&2
+            exit 1

@@ -46,7 +46,7 @@ object DatabaseFactory {
         if (!dir.canWrite()) {
             error(
                 "Database directory is not writable: ${dir.absolutePath}. " +
-                    "The process uid must be able to create ${file.name} (Docker: chown 1000:1000 the volume).",
+                    "The process uid must be able to create ${file.name}.",
             )
         }
     }

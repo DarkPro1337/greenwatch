@@ -1,6 +1,10 @@
 #!/bin/sh
 set -eu
 
+# Starts as container uid 0, chowns the database directory, then drops to 1000.
+# Under rootless Docker, uid 0 is the host deploy user and uid 1000 is
+# subuid_start + 999 (see /etc/subuid). The host directory must be owned by
+# the deploy user before the first start. Do not chown it to 1000 on the host.
 uid="${GREENWATCH_UID:-1000}"
 gid="${GREENWATCH_GID:-1000}"
 db_path="${DATABASE_PATH:-/data/greenwatch.db}"

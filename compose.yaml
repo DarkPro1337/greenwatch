@@ -9,8 +9,13 @@ services:
       DATABASE_PATH: /data/greenwatch.db
     volumes:
       - ./data:/data
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+    # Applied by standalone `docker compose up` (not Swarm). Requires cgroup v2
+    # with cpu, memory, and pids delegated to the rootless user. Logging is
+    # unset, so the daemon's configured driver applies. `local` applies only
+    # when the operator has configured it.
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2g
+          pids: 512

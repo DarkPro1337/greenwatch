@@ -23,6 +23,8 @@ VOLUME /data
 LABEL org.opencontainers.image.source="https://github.com/DarkPro1337/greenwatch"
 LABEL org.opencontainers.image.description="Telegram bot that watches Greenhouse job boards"
 
-# Root only to chown the bind-mounted /data, then drop to uid 1000.
+# Container uid 0 chowns the bind-mounted database directory, then the
+# entrypoint drops to uid 1000. On rootless Docker, uid 0 is the deploy user
+# and uid 1000 is a subordinate id. Do not chown the host directory to 1000.
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
 CMD ["/app/bin/greenwatch"]
