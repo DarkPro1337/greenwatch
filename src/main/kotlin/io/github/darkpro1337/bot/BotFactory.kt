@@ -14,10 +14,10 @@ import io.github.darkpro1337.bot.keyboards.WatchKeyboards
 import io.github.darkpro1337.bot.wizard.WizardSessionStore
 import io.github.darkpro1337.db.WatchRepository
 import io.github.darkpro1337.greenhouse.GreenhouseClient
-import io.github.darkpro1337.greenhouse.JobMatcher
 import io.github.darkpro1337.logger
 import io.github.darkpro1337.log.LogThrottle
 import io.github.darkpro1337.poller.JobPoller
+import io.github.darkpro1337.poller.checkBoards
 import io.github.darkpro1337.retry.ExponentialBackoff
 import io.github.darkpro1337.stats.Metrics
 import io.github.darkpro1337.stats.StatsRegistry
@@ -151,22 +151,25 @@ class BotFactory(
 
                     bot.sendMessage(ChatId.fromId(message.chat.id), "Checking ${watches.size} watch(es)…")
                     scope.launch {
-                        watches.forEach { watch ->
-                            try {
-                                val jobs = greenhouseClient.listJobs(watch.boardToken, content = true)
-                                val matching = JobMatcher.filter(jobs, watch.toFilters())
+                        checkBoards(
+                            watches = watches,
+                            listJobs = { boardToken ->
+                                greenhouseClient.listJobs(boardToken, content = true)
+                            },
+                            onMatch = { watch, matching ->
                                 bot.sendMessage(
                                     chatId = ChatId.fromId(message.chat.id),
                                     text = JobFormatter.formatCheckResult(watch, matching),
                                 )
-                                poller.checkWatch(watch)
-                            } catch (e: Exception) {
+                                poller.deliverMatching(watch, matching)
+                            },
+                            onError = { watch, error ->
                                 bot.sendMessage(
                                     ChatId.fromId(message.chat.id),
-                                    "Watch #${watch.id} failed: ${e.message}",
+                                    "Watch #${watch.id} failed: ${error.message}",
                                 )
-                            }
-                        }
+                            },
+                        )
                     }
                 }
 
@@ -232,7 +235,7 @@ class BotFactory(
         poller = JobPoller(
             greenhouseClient = greenhouseClient,
             watchRepository = watchRepository,
-            bot = telegramBot,
+            sender = TelegramJobSender(telegramBot),
             scope = scope,
             interval = pollInterval,
             stats = stats,

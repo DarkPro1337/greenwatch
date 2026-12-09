@@ -43,6 +43,45 @@ class JobMatcherTest {
     }
 
     @Test
+    fun `baseline jobs use the same office and category rules`() {
+        val filters = WatchFilters(
+            officeIds = setOf(4029421101L, 4025591101L),
+            metadataByField = mapOf(11295787101L to setOf("Software Development")),
+        )
+        val matched = jobs.map { it.toBaselineJob() }.filter { JobMatcher.matches(it, filters) }
+        assertEquals(setOf(4901288101L, 1001L), matched.map { it.id }.toSet())
+    }
+
+    @Test
+    fun `baseline and greenhouse jobs agree across filter combinations`() {
+        val officeSets = listOf(
+            emptySet(),
+            setOf(4029421101L),
+            setOf(4029421101L, 4025591101L),
+            setOf(999L),
+        )
+        val metadataSets = listOf(
+            emptyMap(),
+            mapOf(11295787101L to setOf("Software Development")),
+            mapOf(11295787101L to setOf("Sales")),
+            mapOf(11295787101L to emptySet<String>()),
+            mapOf(1L to setOf("Missing")),
+        )
+
+        for (offices in officeSets) {
+            for (metadata in metadataSets) {
+                val filters = WatchFilters(officeIds = offices, metadataByField = metadata)
+                val fromJobs = JobMatcher.filter(jobs, filters).map { it.id }.toSet()
+                val fromBaseline = jobs.map { it.toBaselineJob() }
+                    .filter { JobMatcher.matches(it, filters) }
+                    .map { it.id }
+                    .toSet()
+                assertEquals(fromJobs, fromBaseline, "$filters")
+            }
+        }
+    }
+
+    @Test
     fun `category alone excludes sales`() {
         val filters = WatchFilters(
             metadataByField = mapOf(11295787101L to setOf("Software Development")),

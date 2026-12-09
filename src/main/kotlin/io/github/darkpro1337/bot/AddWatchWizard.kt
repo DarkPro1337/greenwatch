@@ -15,7 +15,9 @@ import io.github.darkpro1337.greenhouse.FilterCatalog
 import io.github.darkpro1337.greenhouse.GreenhouseClient
 import io.github.darkpro1337.greenhouse.JobMatcher
 import io.github.darkpro1337.greenhouse.dto.GreenhouseJob
+import io.github.darkpro1337.greenhouse.toBaselineJob
 import io.github.darkpro1337.stats.Metrics
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -136,7 +138,7 @@ class AddWatchWizard(
                     step = WizardStep.SelectingOffices,
                     boardToken = token,
                     catalog = catalog,
-                    jobs = jobs,
+                    jobs = jobs.map { it.toBaselineJob() },
                 )
                 sessions.put(draft)
 
@@ -150,6 +152,8 @@ class AddWatchWizard(
                 bot.sendMessage(ChatId.fromId(chatId), "Board not found: `${e.boardToken}`", parseMode = ParseMode.MARKDOWN)
             } catch (_: IllegalArgumentException) {
                 bot.sendMessage(ChatId.fromId(chatId), "Invalid token. Example: `jetbrains`", parseMode = ParseMode.MARKDOWN)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 bot.sendMessage(ChatId.fromId(chatId), "Failed to load board: ${e.message}")
             }
@@ -254,8 +258,11 @@ class AddWatchWizard(
                 record(Metrics.WATCH_CREATED)
                 record(Metrics.WIZARD_SAVED)
 
-                val matching = JobMatcher.filter(draft.jobs, watch.toFilters())
-                watchRepository.markSeen(watch.id, matching.map { it.id })
+                val filters = watch.toFilters()
+                val matchingIds = draft.jobs.mapNotNull { job ->
+                    if (JobMatcher.matches(job, filters)) job.id else null
+                }
+                watchRepository.markSeen(watch.id, matchingIds)
                 sessions.clear(userId)
                 bot.sendMessage(
                     chatId = ChatId.fromId(chatId),
@@ -263,11 +270,13 @@ class AddWatchWizard(
                         appendLine("Watch saved.")
                         appendLine(watch.summary())
                         appendLine()
-                        appendLine("Baseline: ${matching.size} existing job(s) marked as seen.")
+                        appendLine("Baseline: ${matchingIds.size} existing job(s) marked as seen.")
                         appendLine("You'll get alerts for new matches only.")
                     },
                     parseMode = ParseMode.MARKDOWN,
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 bot.sendMessage(ChatId.fromId(chatId), "Failed to save watch: ${e.message}")
             }

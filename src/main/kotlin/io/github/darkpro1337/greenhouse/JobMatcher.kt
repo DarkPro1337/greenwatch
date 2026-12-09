@@ -9,22 +9,30 @@ data class WatchFilters(
 
 object JobMatcher {
     fun matches(job: GreenhouseJob, filters: WatchFilters): Boolean {
-        if (filters.officeIds.isNotEmpty()) {
-            val jobOfficeIds = job.offices.map { it.id }.toSet()
-            if (jobOfficeIds.intersect(filters.officeIds).isEmpty())
-                return false
+        if (filters.officeIds.isNotEmpty() && job.offices.none { it.id in filters.officeIds }) {
+            return false
         }
 
-        filters.metadataByField.forEach { (fieldId, allowedValues) ->
-            if (allowedValues.isEmpty()) return@forEach
-            val jobValues = job.metadata
-                .orEmpty()
-                .filter { it.id == fieldId }
-                .flatMap { it.valueAsStrings() }
-                .toSet()
+        for ((fieldId, allowedValues) in filters.metadataByField) {
+            if (allowedValues.isEmpty()) continue
+            val matches = job.metadata.orEmpty().any { meta ->
+                meta.id == fieldId && meta.valueAsStrings().any { it in allowedValues }
+            }
+            if (!matches) return false
+        }
 
-            if (jobValues.intersect(allowedValues).isEmpty())
-                return false
+        return true
+    }
+
+    fun matches(job: BaselineJob, filters: WatchFilters): Boolean {
+        if (filters.officeIds.isNotEmpty() && job.officeIds.none { it in filters.officeIds }) {
+            return false
+        }
+
+        for ((fieldId, allowedValues) in filters.metadataByField) {
+            if (allowedValues.isEmpty()) continue
+            val values = job.metadataByField[fieldId] ?: return false
+            if (values.none { it in allowedValues }) return false
         }
 
         return true

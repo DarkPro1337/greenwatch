@@ -26,10 +26,7 @@ data class GreenhouseJob(
     @SerialName("absolute_url") val absoluteUrl: String,
     val location: JobLocation? = null,
     val offices: List<GreenhouseOffice> = emptyList(),
-    val departments: List<GreenhouseDepartment> = emptyList(),
     val metadata: List<JobMetadata>? = null,
-    @SerialName("updated_at") val updatedAt: String? = null,
-    @SerialName("company_name") val companyName: String? = null,
 )
 
 @Serializable
@@ -41,17 +38,6 @@ data class JobLocation(
 data class GreenhouseOffice(
     val id: Long,
     val name: String,
-    val location: String? = null,
-    @SerialName("parent_id") val parentId: Long? = null,
-    @SerialName("child_ids") val childIds: List<Long> = emptyList(),
-)
-
-@Serializable
-data class GreenhouseDepartment(
-    val id: Long,
-    val name: String,
-    @SerialName("parent_id") val parentId: Long? = null,
-    @SerialName("child_ids") val childIds: List<Long> = emptyList(),
 )
 
 @Serializable

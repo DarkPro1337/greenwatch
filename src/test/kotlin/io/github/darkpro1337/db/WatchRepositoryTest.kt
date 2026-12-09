@@ -51,10 +51,70 @@ class WatchRepositoryTest {
 
         repo.markSeen(watch.id, listOf(1L, 2L, 2L))
         assertEquals(setOf(1L, 2L), repo.seenJobIds(watch.id))
+        repo.markSeen(watch.id, listOf(2L, 3L))
+        assertEquals(setOf(1L, 2L, 3L), repo.seenJobIds(watch.id))
 
         assertTrue(repo.deactivateWatch(42L, watch.id))
         assertFalse(repo.deactivateWatch(42L, watch.id))
         assertTrue(repo.listWatches(42L).isEmpty())
+    }
+
+    @Test
+    fun `loads every active watch with its filters together`() {
+        val first = repo.createWatch(
+            userId = 42L,
+            boardToken = "jetbrains",
+            name = "Armenia",
+            offices = listOf(OfficeFilterRecord(4029421101L, "Armenia")),
+            metadata = listOf(MetadataFilterRecord(11L, "Job Category", "Software Development")),
+        )
+        val second = repo.createWatch(
+            userId = 7L,
+            boardToken = "jetbrains",
+            name = "Remote",
+            offices = emptyList(),
+            metadata = listOf(
+                MetadataFilterRecord(11L, "Job Category", "Sales"),
+                MetadataFilterRecord(12L, "Team", "Platform"),
+            ),
+        )
+
+        val active = repo.listActiveWatches().associateBy { it.id }
+        assertEquals(setOf(first.id, second.id), active.keys)
+        assertEquals(listOf(4029421101L), active.getValue(first.id).offices.map { it.officeId })
+        assertEquals(
+            listOf("Software Development"),
+            active.getValue(first.id).metadata.map { it.value },
+        )
+        assertTrue(active.getValue(second.id).offices.isEmpty())
+        assertEquals(
+            setOf("Sales", "Platform"),
+            active.getValue(second.id).metadata.map { it.value }.toSet(),
+        )
+
+        assertTrue(repo.deactivateWatch(7L, second.id))
+        assertEquals(listOf(first.id), repo.listActiveWatches().map { it.id })
+    }
+
+    @Test
+    fun `loads filters on both sides of the 500 id chunk`() {
+        val created = (1..501).map { index ->
+            repo.createWatch(
+                userId = 1L,
+                boardToken = "board",
+                name = "w$index",
+                offices = listOf(OfficeFilterRecord(index.toLong(), "Office $index")),
+                metadata = listOf(MetadataFilterRecord(index.toLong(), "Field", "Value $index")),
+            )
+        }
+
+        val loaded = repo.listActiveWatches().associateBy { it.id }
+        assertEquals(created.size, loaded.size)
+        created.forEach { watch ->
+            val got = loaded.getValue(watch.id)
+            assertEquals(watch.offices.map { it.officeId }, got.offices.map { it.officeId })
+            assertEquals(watch.metadata.map { it.value }, got.metadata.map { it.value })
+        }
     }
 
     @Test

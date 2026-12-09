@@ -5,6 +5,8 @@ import io.github.darkpro1337.greenhouse.WatchFilters
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.transactions.transaction
 
+private const val FILTER_ID_CHUNK = 500
+
 data class OfficeFilterRecord(
     val officeId: Long,
     val officeName: String,
@@ -107,16 +109,18 @@ class WatchRepository {
     }
 
     fun listWatches(userId: Long): List<WatchRecord> = transaction {
-        WatchesTable.selectAll()
+        val rows = WatchesTable.selectAll()
             .where { (WatchesTable.userId eq userId) and (WatchesTable.active eq true) }
             .orderBy(WatchesTable.id)
-            .mapNotNull { loadWatch(it[WatchesTable.id]) }
+            .toList()
+        hydrate(rows)
     }
 
     fun listActiveWatches(): List<WatchRecord> = transaction {
-        WatchesTable.selectAll()
+        val rows = WatchesTable.selectAll()
             .where { WatchesTable.active eq true }
-            .mapNotNull { loadWatch(it[WatchesTable.id]) }
+            .toList()
+        hydrate(rows)
     }
 
     fun deactivateWatch(userId: Long, watchId: Long): Boolean = transaction {
@@ -131,13 +135,12 @@ class WatchRepository {
     fun markSeen(watchId: Long, jobIds: Collection<Long>) {
         if (jobIds.isEmpty()) return
         val now = System.currentTimeMillis()
+        val unique = jobIds.distinct()
         transaction {
-            jobIds.forEach { id ->
-                SeenJobsTable.insertIgnore {
-                    it[SeenJobsTable.watchId] = watchId
-                    it[jobId] = id
-                    it[seenAt] = now
-                }
+            SeenJobsTable.batchInsert(unique, ignore = true, shouldReturnGeneratedValues = false) { id ->
+                this[SeenJobsTable.watchId] = watchId
+                this[SeenJobsTable.jobId] = id
+                this[SeenJobsTable.seenAt] = now
             }
         }
     }
@@ -150,38 +153,51 @@ class WatchRepository {
     }
 
     private fun loadWatch(watchId: Long): WatchRecord? {
-        val row = WatchesTable.selectAll()
+        val rows = WatchesTable.selectAll()
             .where { WatchesTable.id eq watchId }
-            .singleOrNull() ?: return null
+            .toList()
+        return hydrate(rows).singleOrNull()
+    }
 
-        val offices = WatchOfficeFiltersTable.selectAll()
-            .where { WatchOfficeFiltersTable.watchId eq watchId }
-            .map {
-                OfficeFilterRecord(
-                    officeId = it[WatchOfficeFiltersTable.officeId],
-                    officeName = it[WatchOfficeFiltersTable.officeName],
-                )
-            }
+    private fun hydrate(rows: List<ResultRow>): List<WatchRecord> {
+        if (rows.isEmpty()) return emptyList()
+        val ids = rows.map { it[WatchesTable.id] }
+        val offices = HashMap<Long, MutableList<OfficeFilterRecord>>()
+        val metadata = HashMap<Long, MutableList<MetadataFilterRecord>>()
+        for (chunk in ids.chunked(FILTER_ID_CHUNK)) {
+            WatchOfficeFiltersTable.selectAll()
+                .where { WatchOfficeFiltersTable.watchId inList chunk }
+                .forEach { row ->
+                    val watchId = row[WatchOfficeFiltersTable.watchId]
+                    offices.getOrPut(watchId) { mutableListOf() } += OfficeFilterRecord(
+                        officeId = row[WatchOfficeFiltersTable.officeId],
+                        officeName = row[WatchOfficeFiltersTable.officeName],
+                    )
+                }
+            WatchMetadataFiltersTable.selectAll()
+                .where { WatchMetadataFiltersTable.watchId inList chunk }
+                .forEach { row ->
+                    val watchId = row[WatchMetadataFiltersTable.watchId]
+                    metadata.getOrPut(watchId) { mutableListOf() } += MetadataFilterRecord(
+                        fieldId = row[WatchMetadataFiltersTable.fieldId],
+                        fieldName = row[WatchMetadataFiltersTable.fieldName],
+                        value = row[WatchMetadataFiltersTable.value],
+                    )
+                }
+        }
 
-        val metadata = WatchMetadataFiltersTable.selectAll()
-            .where { WatchMetadataFiltersTable.watchId eq watchId }
-            .map {
-                MetadataFilterRecord(
-                    fieldId = it[WatchMetadataFiltersTable.fieldId],
-                    fieldName = it[WatchMetadataFiltersTable.fieldName],
-                    value = it[WatchMetadataFiltersTable.value],
-                )
-            }
-
-        return WatchRecord(
-            id = row[WatchesTable.id],
-            userId = row[WatchesTable.userId],
-            boardToken = row[WatchesTable.boardToken],
-            name = row[WatchesTable.name],
-            createdAt = row[WatchesTable.createdAt],
-            active = row[WatchesTable.active],
-            offices = offices,
-            metadata = metadata,
-        )
+        return rows.map { row ->
+            val id = row[WatchesTable.id]
+            WatchRecord(
+                id = id,
+                userId = row[WatchesTable.userId],
+                boardToken = row[WatchesTable.boardToken],
+                name = row[WatchesTable.name],
+                createdAt = row[WatchesTable.createdAt],
+                active = row[WatchesTable.active],
+                offices = offices[id].orEmpty(),
+                metadata = metadata[id].orEmpty(),
+            )
+        }
     }
 }

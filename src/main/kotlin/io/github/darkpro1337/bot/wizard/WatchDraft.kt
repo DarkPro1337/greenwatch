@@ -2,8 +2,8 @@ package io.github.darkpro1337.bot.wizard
 
 import io.github.darkpro1337.db.MetadataFilterRecord
 import io.github.darkpro1337.db.OfficeFilterRecord
+import io.github.darkpro1337.greenhouse.BaselineJob
 import io.github.darkpro1337.greenhouse.FilterCatalog
-import io.github.darkpro1337.greenhouse.dto.GreenhouseJob
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -20,7 +20,7 @@ data class WatchDraft(
     val step: WizardStep = WizardStep.AwaitingBoardToken,
     val boardToken: String? = null,
     val catalog: FilterCatalog? = null,
-    val jobs: List<GreenhouseJob> = emptyList(),
+    val jobs: List<BaselineJob> = emptyList(),
     val selectedOfficeIds: Set<Long> = emptySet(),
     val selectedMetadata: Map<Long, Set<String>> = emptyMap(),
     val metadataFieldIndex: Int = 0,
@@ -61,6 +61,7 @@ class WizardSessionStore(private val ttl: Duration = 30.minutes) {
     }
 
     fun put(draft: WatchDraft) {
+        purgeExpired()
         drafts[draft.userId] = draft.touch()
     }
 

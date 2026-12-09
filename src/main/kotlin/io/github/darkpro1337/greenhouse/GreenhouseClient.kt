@@ -41,13 +41,15 @@ class GreenhouseClient(
     override fun close() = httpClient.close()
 
     companion object {
+        private val json = Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+        }
+
         fun defaultClient(): HttpClient = HttpClient(CIO) {
             expectSuccess = false
             install(ContentNegotiation) {
-                json(Json {
-                    ignoreUnknownKeys = true
-                    isLenient = true
-                })
+                json(json)
             }
 
             install(HttpTimeout) {

@@ -1,10 +1,5 @@
 package io.github.darkpro1337.poller
 
-import com.github.kotlintelegrambot.Bot
-import com.github.kotlintelegrambot.entities.ChatId
-import com.github.kotlintelegrambot.entities.LinkPreviewOptions
-import com.github.kotlintelegrambot.entities.ParseMode
-import io.github.darkpro1337.bot.JobFormatter
 import io.github.darkpro1337.db.WatchRecord
 import io.github.darkpro1337.db.WatchRepository
 import io.github.darkpro1337.greenhouse.GreenhouseClient
@@ -14,10 +9,13 @@ import io.github.darkpro1337.logger
 import io.github.darkpro1337.net.isTransientNetworkFailure
 import io.github.darkpro1337.stats.Metrics
 import io.github.darkpro1337.stats.StatsRegistry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
@@ -25,12 +23,13 @@ import kotlin.time.Duration.Companion.nanoseconds
 class JobPoller(
     private val greenhouseClient: GreenhouseClient,
     private val watchRepository: WatchRepository,
-    private val bot: Bot,
+    private val sender: JobSender,
     private val scope: CoroutineScope,
     private val interval: Duration,
     private val stats: StatsRegistry,
 ) {
     private val log = logger()
+    private val watchLocks = Array(WATCH_LOCK_STRIPES) { Mutex() }
 
     fun start() {
         scope.launch {
@@ -38,8 +37,15 @@ class JobPoller(
             while (isActive) {
                 val progress = PollProgress()
                 val startedNanos = System.nanoTime()
-                val outcome = runCatching { pollOnce(progress) }
-                    .onFailure { log.error("JobPoller error: {}", it.message, it) }
+                val outcome = try {
+                    pollOnce(progress)
+                    Result.success(Unit)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log.error("JobPoller error: {}", e.message, e)
+                    Result.failure(e)
+                }
                 runCatching {
                     stats.recordPoll(
                         duration = (System.nanoTime() - startedNanos).nanoseconds,
@@ -62,6 +68,8 @@ class JobPoller(
         byBoard.forEach { (boardToken, boardWatches) ->
             val jobs = try {
                 greenhouseClient.listJobs(boardToken, content = true)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 progress.boardsFailed += 1
                 if (isTransientNetworkFailure(e)) {
@@ -73,35 +81,49 @@ class JobPoller(
             }
 
             boardWatches.forEach { watch ->
-                progress.notifications += deliverNewJobs(watch, jobs)
+                val matching = JobMatcher.filter(jobs, watch.toFilters())
+                progress.notifications += deliverMatching(watch, matching)
             }
         }
     }
 
-    suspend fun checkWatch(watch: WatchRecord): Int {
-        val jobs = greenhouseClient.listJobs(watch.boardToken, content = true)
-        return deliverNewJobs(watch, jobs)
+    suspend fun deliverMatching(watch: WatchRecord, matching: List<GreenhouseJob>): Int {
+        if (matching.isEmpty()) return 0
+        return lockFor(watch.id).withLock {
+            val seen = watchRepository.seenJobIds(watch.id).toMutableSet()
+            val delivered = ArrayList<Long>()
+            try {
+                for (job in matching) {
+                    if (job.id in seen) continue
+                    val error = sender.send(watch, job)
+                    if (error != null) {
+                        log.warn(
+                            "Failed to notify watch {} about job {}: {}",
+                            watch.id,
+                            job.id,
+                            error,
+                        )
+                        continue
+                    }
+                    seen += job.id
+                    delivered += job.id
+                }
+            } finally {
+                if (delivered.isNotEmpty()) {
+                    watchRepository.markSeen(watch.id, delivered)
+                    runCatching { stats.increment(Metrics.NOTIFICATIONS, delivered.size.toLong()) }
+                        .onFailure { log.warn("Failed to record notifications: {}", it.message) }
+                }
+            }
+            delivered.size
+        }
     }
 
-    private fun deliverNewJobs(watch: WatchRecord, jobs: List<GreenhouseJob>): Int {
-        val matching = JobMatcher.filter(jobs, watch.toFilters())
-        val seen = watchRepository.seenJobIds(watch.id)
-        val fresh = matching.filter { it.id !in seen }
-        fresh.forEach { job ->
-            bot.sendMessage(
-                chatId = ChatId.fromId(watch.userId),
-                text = JobFormatter.formatNewJob(watch, job),
-                parseMode = ParseMode.MARKDOWN,
-                linkPreviewOptions = LinkPreviewOptions(isDisabled = true),
-            )
-        }
+    private fun lockFor(watchId: Long): Mutex =
+        watchLocks[(watchId.hashCode() and Int.MAX_VALUE) % watchLocks.size]
 
-        watchRepository.markSeen(watch.id, matching.map { it.id })
-        if (fresh.isNotEmpty()) {
-            runCatching { stats.increment(Metrics.NOTIFICATIONS, fresh.size.toLong()) }
-                .onFailure { log.warn("Failed to record notifications: {}", it.message) }
-        }
-        return fresh.size
+    private companion object {
+        const val WATCH_LOCK_STRIPES = 64
     }
 }
 
